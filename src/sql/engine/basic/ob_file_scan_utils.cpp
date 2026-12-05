@@ -586,9 +586,18 @@ int json_node_to_value(const ObIJsonBase &node, ParsedValue &value)
       break;
     }
     case ObJsonNodeType::J_ARRAY:
-    case ObJsonNodeType::J_OBJECT:
-      ret = OB_NOT_SUPPORTED;
+    case ObJsonNodeType::J_OBJECT: {
+      ObArenaAllocator allocator("FileJsonValue");
+      ObJsonBuffer text(&allocator);
+      // File scan strings use the existing value path. Preserve the
+      // structure as valid JSON text for casts and inserts into JSON columns.
+      if (OB_FAIL(node.print(text, true))) {
+      } else {
+        value.type_ = ObFileColumnType::VARCHAR;
+        value.text_.assign(text.string().ptr(), text.string().length());
+      }
       break;
+    }
     default:
       ret = OB_NOT_SUPPORTED;
       break;

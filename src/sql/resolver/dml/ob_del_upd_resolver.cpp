@@ -488,6 +488,31 @@ int ObDelUpdResolver::check_update_vector_col_with_vector_index(const ObTableSch
   return ret;
 }
 
+// A literal self-assignment cannot change a dependency in an ordinary
+// UPDATE. Keep the original assignment for normal SQL update semantics.
+static bool is_ai_dependency_self_assignment(
+    const ObIArray<ObAssignment> &assignments, uint64_t table_id, uint64_t column_id)
+{
+  bool seen = false;
+  for (int64_t i = 0; i < assignments.count(); ++i) {
+    const ObAssignment &assignment = assignments.at(i);
+    const ObColumnRefRawExpr *target = assignment.column_expr_;
+    if (OB_NOT_NULL(target) && target->get_table_id() == table_id
+        && target->get_column_id() == column_id) {
+      const ObRawExpr *source = assignment.expr_;
+      if (OB_NOT_NULL(source) && T_FUN_COLUMN_CONV == source->get_expr_type()
+          && source->get_param_count() > 4) {
+        source = source->get_param_expr(4);
+      }
+      if (OB_ISNULL(source) || !ObRawExprUtils::is_same_column_ref(target, source)) {
+        return false;
+      }
+      seen = true;
+    }
+  }
+  return seen;
+}
+
 int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment> &assigns,
                                                      const ObStmtScope scope)
 {
@@ -566,6 +591,10 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                            stmt, assigns.at(i).assignments_, table_item->table_id_,
                            dependency_id, affected))) {
               LOG_WARN("failed to check AI dependency assignment", K(ret), K(dependency_id));
+            } else if (affected && T_UPDATE_SCOPE == scope
+                       && is_ai_dependency_self_assignment(assigns.at(i).assignments_,
+                                                          table_item->table_id_, dependency_id)) {
+              affected = false;
             } else if (!affected && OB_FAIL(check_need_assignment(
                            assigns.at(i).assignments_, table_item->table_id_,
                            trigger_exist, *dependency, affected))) {
